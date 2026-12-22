@@ -1,26 +1,38 @@
 # PowerGuess documentation
+<!-- agent-hint
+covers: the reading order of the docs and one line for each page
+source: docs/
+generated: no
+verify: diff <(ls docs/*.md | grep -v index.md | xargs -n1 basename | sort) <(grep -o '([a-z0-9-]*\.md)' docs/index.md | tr -d '()' | sort -u)
+see: ../README.md
+-->
 
-PowerGuess is a pure-Python library that estimates or measures the power draw
-of a Linux device, with provenance on every reading. The MQTT / Home Assistant
-bridge and system telemetry live in the companion **linux2mqtt** project.
+PowerGuess gives the power draw of a Linux device in watts, and names the source of each value.
+
+```mermaid
+flowchart LR
+    A[INA219] -->|no value| B[Pi PMIC] -->|no value| C[Battery discharge] -->|no value| D[powerstat] -->|no value| E[Estimate]
+```
+
+## Quickstart
+
+```bash
+uv pip install --prerelease=allow powerguess
+```
+
+```python
+from powerguess import PowerStatMonitor
+
+print(PowerStatMonitor().measure().as_dict())
+```
+
+The result depends on the device and its load.
 
 ## Pages
 
-- **[Theory](theory.md)**: the bounded-estimate model. Power lives between an
-  idle floor and a PSU ceiling. The estimate interpolates within it.
-- **[Calibration](calibration.md)**: pin the estimate to your device with
-  manual idle/peak values, idle plus PSU rating, or the `AutoCalibrator`,
-  which learns from measured readings.
-- **[Dataset & model](dataset.md)**: collect `features → measured watts` with
-  `dataset.py` and fit a predictor with `train.py`.
-
-## API
-
-- `PowerStatMonitor`: `measure() -> Reading`, `bounds() -> (floor, ceiling)`,
-  energy accounting, callbacks.
-- `Reading`: `power`, `voltage`, `current`, `source`, `measured`, `error_margin`.
-- `Calibration` / `AutoCalibrator`: per-device idle/peak, manual or learned.
-- Measured sources: `powerguess.ina219`, `powerguess.pmic`, battery (`utils`),
-  powerstat.
-- `powerguess.model` + `train.py`: a pluggable `LinearPredictor` over device
-  features.
+| Page | What you get there |
+| :--- | :--- |
+| [Bounded estimate](theory.md) | How an estimate is computed, and its error margin |
+| [Power sources](sources.md) | The source order, the meters, the monitor and the `Reading` fields |
+| [Calibration](calibration.md) | Manual, PSU-bounded and learned calibration |
+| [Dataset and model](dataset.md) | Data collection, training and the linear predictor |

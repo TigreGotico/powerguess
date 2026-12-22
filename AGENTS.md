@@ -1,50 +1,39 @@
-# PowerGuess — agent onboarding
+# PowerGuess
 
-A **pure power library**: estimate or measure the power draw of a Linux device.
-No I/O bridge — it computes watts with provenance and nothing else. The MQTT /
-Home Assistant bridge and system telemetry (CPU/GPU/Pi temperature, throttling, …)
-live in the companion **linux2mqtt** project, which depends on this.
+PowerGuess is a library that estimates or measures the power draw of a Linux device. It reports watts and the source of each value. It has no I/O bridge. The companion project linux2mqtt depends on it and does the MQTT and Home Assistant work.
 
-**Org:** TigreGotico / **Branch:** dev (work) / master (stable)
+Work goes to `dev`. `master` holds stable releases.
 
-## Layout
+## Repository map
 
-| Path | Purpose |
-|------|---------|
-| `powerguess/reading.py` | `Reading` frozen dataclass — value + provenance (`source`, `error_margin`) |
-| `powerguess/guess.py` | `PowerStatMonitor` — whole-device source priority (ina219>pmic>battery>powerstat>estimate), energy, bounds, callbacks |
-| `powerguess/calibration.py` | `Calibration` + `AutoCalibrator` (manual/file/env/PSU + percentile-learned idle/peak) |
-| `powerguess/ina219.py` | INA219 I²C power meter (`ina219` extra) — measured total |
-| `powerguess/pmic.py` | Raspberry Pi 5 PMIC board power via vcgencmd — measured total |
-| `powerguess/model.py` | `FEATURES`, `current_features`, `LinearPredictor` (pluggable estimate) |
-| `powerguess/utils.py` | `/sys` battery reads, model detection, CPU temp, `transform_range` |
-| `powerguess/models/*.json` | per-device idle/avg/load benchmark profiles |
-| `dataset.py` / `train.py` | collect `features → measured watts` JSONL, then least-squares fit a model JSON |
-| `docs/` | theory, calibration, dataset |
-| `test/` | offline pytest suite (battery `/sys`, INA219 SMBus mocked) |
+| Path | Content |
+| :--- | :--- |
+| `powerguess/reading.py` | `Reading`: value, source and error margin |
+| `powerguess/guess.py` | `PowerStatMonitor`: source order, estimate, energy, bounds, callbacks |
+| `powerguess/calibration.py` | `Calibration` and `AutoCalibrator` |
+| `powerguess/ina219.py` | INA219 I2C meter (`ina219` extra) |
+| `powerguess/pmic.py` | Raspberry Pi 5 PMIC power through `vcgencmd` |
+| `powerguess/model.py` | `FEATURES`, `current_features`, `LinearPredictor` |
+| `powerguess/utils.py` | Battery reads in `/sys`, model detection, CPU temperature |
+| `powerguess/models/` | Device profiles: idle, avg and load values |
+| `dataset.py`, `train.py` | Collect measured rows and fit a model |
+| `docs/` | The documentation, see `docs/index.md` |
+| `test/` | Offline test suite |
 
-## Boundary (powerguess vs linux2mqtt)
-
-powerguess = **watts only** (whole-device power: estimate + INA219/PMIC/battery/
-powerstat + calibration + dataset/model). Anything non-watt — CPU/GPU/Pi
-telemetry (util, freq, temperature, throttling, overclock), MQTT/HA discovery,
-energy/cost accounting, the calibration wizard — belongs in **linux2mqtt**, which
-imports this library for power. RAPL CPU-package power and GPU power ride with
-their telemetry in linux2mqtt; PMIC is whole-board, so it stays here.
-
-## Conventions
-
-- **Provenance is load-bearing:** every `Reading` records its `source`; estimates
-  carry an `error_margin`. Never emit a guess that looks like a measurement, and
-  never feed an estimate into the `AutoCalibrator` or `dataset.py` (ground truth only).
-- No OVOS dependency; no `distutils` (use `shutil.which`).
-- Per-instance state only on `PowerStatMonitor` (no class-level mutable state).
-- Tests are offline; mock `/sys` reads.
-- Versions bump from conventional-commit prefixes — never edit `powerguess/version.py`.
-
-## Run
+## Setup and test
 
 ```bash
-pip install -e .[test]
-pytest -q
+uv venv
+uv pip install --python .venv/bin/python --prerelease=allow -e ".[test]"
+.venv/bin/pytest -q
 ```
+
+## Rules
+
+- PowerGuess reports whole-device watts only. CPU, GPU and Pi telemetry, MQTT, cost and the calibration wizard belong in linux2mqtt.
+- Each `Reading` has a `source`. Each estimate has an `error_margin`.
+- Give only measured readings to `AutoCalibrator` and `dataset.py`.
+- Do not depend on OVOS. Use `shutil.which`, not `distutils`.
+- Keep state on the `PowerStatMonitor` instance, not on the class.
+- Tests run offline and mock the `/sys` reads.
+- Release automation writes `powerguess/version.py`. Do not edit it.
