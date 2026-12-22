@@ -3,7 +3,7 @@
 covers: how PowerGuess computes an estimate and its error margin
 source: powerguess/guess.py:PowerStatMonitor.estimate, powerguess/guess.py:PowerStatMonitor.estimate_error
 generated: no
-verify: python3 -c "import re,subprocess,sys;p=re.findall(r'\x60{3}python\n(.*?)\x60{3}\n\n\x60{3}text\n(.*?)\x60{3}',open('docs/theory.md').read(),re.S);sys.exit(not p or any(subprocess.run([sys.executable,'-c',c],capture_output=True,text=True).stdout!=o for c,o in p))"
+verify: python3 -c 'import re,sys,ast,subprocess,tempfile;f="docs/theory.md";t=open(f).read();b=re.findall("```python\n(.*?)```(?:\n\n```text\n(.*?)```)?",t,re.S);I=lambda c:exec(compile(ast.Module([n for n in ast.parse(c).body if isinstance(n,(ast.Import,ast.ImportFrom))],[]),f,"exec"));[I(c) for c,o in b];sys.exit(not any(o for c,o in b) or any(subprocess.run([sys.executable,"-c",c],capture_output=True,text=True,cwd=tempfile.mkdtemp()).stdout!=o for c,o in b if o))'
 see: sources.md
 -->
 

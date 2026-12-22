@@ -3,7 +3,7 @@
 covers: which source a reading comes from and which options the monitor has
 source: powerguess/guess.py, powerguess/reading.py, powerguess/ina219.py, powerguess/pmic.py
 generated: no
-verify: python3 -c "import re,subprocess,sys;p=re.findall(r'\x60{3}python\n(.*?)\x60{3}\n\n\x60{3}text\n(.*?)\x60{3}',open('docs/sources.md').read(),re.S);sys.exit(not p or any(subprocess.run([sys.executable,'-c',c],capture_output=True,text=True).stdout!=o for c,o in p))"
+verify: python3 -c 'import re,sys,ast,subprocess,tempfile;t=open("docs/sources.md").read();R=lambda c:subprocess.run([sys.executable,"-c",c],capture_output=True,text=True,cwd=tempfile.mkdtemp(),env=dict(PATH="",POWERGUESS_MODEL="Raspberry Pi 4 Model B")).stdout;b=re.findall("```python\n(.*?)```(.*?)```text\n(.*?)```",t,re.S);l=R(b[1][0]).split("\n");import inspect,powerguess;D={k:str(p.default) for k,p in inspect.signature(powerguess.PowerStatMonitor).parameters.items()};O=re.findall(r"^\| `(\w+)` \| `(\w+)` \|",t,re.M);sys.exit(len(b)!=2 or R(b[0][0])!=b[0][2] or len(l)<4 or any(not re.fullmatch("(estimate|battery) [\d.]+",x) for x in l[:-2]) or not re.fullmatch("[\d.e-]+",l[-2]) or dict(O)!=D)'
 see: calibration.md
 -->
 
@@ -41,10 +41,16 @@ With the hardware, install the `ina219` extra and pass `INA219(bus=1, address=0x
 | 1 | INA219 on I2C | you pass `ina219=` | `ina219` |
 | 2 | Raspberry Pi 5 PMIC, through `vcgencmd` | you pass `pmic=True` | `pmic` |
 | 3 | Battery rails in `/sys/class/power_supply` | a battery discharges | `battery` |
-| 4 | `powerstat` | the program is installed, and `use_powerstat` and `prefer_battery` allow it | `powerstat` |
+| 4 | [`powerstat`](#powerstat), on x86 | the program is installed, and `use_powerstat` and `prefer_battery` allow it | `powerstat` |
 | 5 | CPU load estimate | all other cases | `estimate` |
 
 The PMIC source is off by default. `pmic.pmic_available()` tells you whether the device gives PMIC values. The PMIC reports no single voltage or current, so both are 0 in a `pmic` reading. In `powerstat` and `estimate` readings, a charging battery adds its charge power.
+
+## powerstat
+
+The library runs `sudo powerstat -R 1`. `-R` reads the RAPL energy counters, which are in x86 processors only. RAPL measures the processor package. It does not measure the screen, the disks or the loss in the power supply, so the value is **not the power of the whole device**. The real power is higher.
+
+The library labels this reading as measured, with an error margin of 0. When you need the power of the whole device, pass `use_powerstat=False` and use a meter, the battery or the estimate.
 
 ## Run in the background
 
@@ -62,7 +68,16 @@ monitor.stop()
 print(monitor.energy_wh)
 ```
 
-The output depends on the device. Only the thread adds energy and feeds an auto-calibrator. A direct `measure()` call does neither. The thread saves `energy_file` each 12 readings and at `stop()`.
+The output has this form. The values depend on the device:
+
+```text
+estimate 3.91
+estimate 3.76
+estimate 3.8
+0.0021
+```
+
+Only the thread adds energy and feeds an auto-calibrator. A direct `measure()` call does neither. The thread saves `energy_file` each 12 readings and at `stop()`.
 
 ## Monitor options
 
@@ -81,7 +96,7 @@ The output depends on the device. Only the thread adds energy and feeds an auto-
 
 ## Reading fields
 
-`Reading` has `power` (W), `voltage` (V), `current` (A), `source` and `error_margin` (W). `measured` is true for `ina219`, `pmic`, `battery` and `powerstat`. A measured reading has an error margin of 0.
+`Reading` has `power` (W), `voltage` (V), `current` (A), `source` and `error_margin` (W). `measured` is true for `ina219`, `pmic`, `battery` and `powerstat`. A measured reading has an error margin of 0. That is not a claim of accuracy: see [powerstat](#powerstat).
 
 ---
 [← Bounded estimate](theory.md) · [Home](index.md) · [Next →](calibration.md)
