@@ -1,23 +1,33 @@
-# Power dataset
+# Dataset and model
+<!-- agent-hint
+covers: how to collect measured data and fit a predictor
+source: dataset.py, train.py, powerguess/model.py
+generated: no
+verify: python3 -c 'import re,sys,ast,subprocess;f="docs/dataset.md";t=open(f).read();b=re.findall("```python\n(.*?)```(?:\n\n```text\n(.*?)```)?",t,re.S);I=lambda c:exec(compile(ast.Module([n for n in ast.parse(c).body if isinstance(n,(ast.Import,ast.ImportFrom))],[]),f,"exec"));[I(c) for c,o in b];sys.exit(not any(o for c,o in b) or any(subprocess.run([sys.executable,"-c",c],capture_output=True,text=True).stdout!=o for c,o in b if o))'
+see: calibration.md
+-->
 
-PowerGuess's estimate is only as good as its idle/load profile. The path to a
-better estimate is data: pair device features with measured watts from
-devices that have a real meter, then fit a model. `dataset.py` is the
-collector.
+This page tells you how to collect pairs of device features and measured watts, and how to fit a linear predictor to them. `dataset.py` and `train.py` are scripts in the repository root. The installed package does not hold them.
 
-## What it collects
+## Train and predict
 
-On any device with a measured source (INA219, powerstat/RAPL, or a
-discharging battery), each sample is one JSONL row.
+This example fits 8 made-up rows and predicts one value. Run it from the repository root.
 
-```json
-{"ts": "2026-06-04T15:00:00", "arch": "aarch64", "model": "Raspberry Pi 4 Model B",
- "cpu_percent": 37.0, "cpu_freq_mhz": 1500.0, "n_cores": 4.0, "has_battery": 0.0,
- "source": "ina219", "watts": 4.12}
+```python
+import train
+from powerguess.model import LinearPredictor
+
+rows = [{"cpu_percent": p, "watts": 2.0 + 0.04 * p} for p in range(0, 80, 10)]
+model = train.fit(rows, features=["cpu_percent"])
+print(model["intercept"], model["coefficients"])
+predictor = LinearPredictor(model["coefficients"], model["intercept"])
+print(round(predictor.predict({"cpu_percent": 50}), 2))
 ```
 
-Estimated readings are never written. Only ground truth goes in, so the
-dataset cannot be poisoned by the model it trains.
+```text
+2.0 {'cpu_percent': 0.04}
+4.0
+```
 
 ## Collect
 
@@ -25,47 +35,32 @@ dataset cannot be poisoned by the model it trains.
 python dataset.py --out powerguess.jsonl --samples 500 --interval 5
 ```
 
-Or let the running bridge collect continuously by setting `DATASET_FILE`.
+The script writes one JSON line for each measured reading. It never writes an estimate. It builds a monitor without `ina219=` and `pmic=True`, so its sources are the battery and `powerstat`. A device with neither writes nothing.
 
-```bash
-DATASET_FILE=/data/powerguess.jsonl python -m powerguess
+A row has these keys:
+
+```json
+{"ts": "2026-06-04T15:00:00", "arch": "aarch64", "model": "Raspberry Pi 4 Model B",
+ "cpu_percent": 37.0, "cpu_freq_mhz": 1500.0, "n_cores": 4.0, "load_avg_1m": 0.6,
+ "cpu_temp_c": 48.0, "has_battery": 0.0, "source": "battery", "watts": 4.12}
 ```
 
-Devices with no meter produce nothing. That is expected.
+The linux2mqtt bridge also writes this format when you set `DATASET_FILE`.
 
-## ML task
-
-The task is a regression: features to watts, one model per architecture,
-because x86 RAPL behaves differently from ARM SBCs. The features are defined
-once in `powerguess.model.FEATURES` and shared by the collector and the
-predictor, so a trained model drops straight in.
-
-Fit one with the bundled trainer (ordinary least squares, pure Python, no ML
-dependency).
+## Fit
 
 ```bash
 python train.py --data powerguess.jsonl --out model.json
-python train.py --data powerguess.jsonl --arch aarch64 --out pi.json   # per arch
+python train.py --data powerguess.jsonl --arch aarch64 --out pi.json
 ```
 
-It writes a small JSON file of linear coefficients.
+`train.py` uses ordinary least squares in plain Python. It needs at least 7 rows. It prints the error on the training rows. Fit one model for each architecture, because x86 and ARM devices behave differently.
 
-```json
-{"intercept": 1.8, "coefficients": {"cpu_percent": 0.045, "n_cores": 0.6, ...}}
-```
+The features are `powerguess.model.FEATURES`: `cpu_percent`, `cpu_freq_mhz`, `n_cores`, `load_avg_1m`, `cpu_temp_c` and `has_battery`.
 
-Point the bridge at it with `MODEL_FILE=model.json`. Readings then come from
-the model instead of the idle/load curve. The features
-(`powerguess.model.FEATURES`) include CPU load, frequency, core count, load
-average, and temperature. Richer model families can be added behind the same
-`predict(features) -> watts` interface in `powerguess.model`.
+## Use a model
 
-## Publishing
-
-The aggregated corpus is intended for the Hugging Face Hub, for device-power
-regression. Contributors with smart plugs or INA219 HATs can extend coverage
-across architectures and peripherals. The more meters, the better every
-meter-less device's estimate becomes.
+Load the file with `LinearPredictor.load("model.json")` and pass it as `PowerStatMonitor(predictor=...)`. The predictor never returns less than 0. In linux2mqtt, set `MODEL_FILE`. A richer model fits the same interface: `predict(features) -> watts`.
 
 ---
-[← Calibration](calibration.md) · [Home](../README.md)
+[← Calibration](calibration.md) · [Home](index.md)

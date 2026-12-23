@@ -1,69 +1,62 @@
 # PowerGuess
+<!-- agent-hint
+covers: what PowerGuess does and how to start
+source: powerguess/guess.py, powerguess/calibration.py, pyproject.toml
+generated: no
+verify: python3 -c 'import re,sys,ast,subprocess,tempfile;f="README.md";t=open(f).read();b=re.findall("```python\n(.*?)```(?:\n\n```text\n(.*?)```)?",t,re.S);I=lambda c:exec(compile(ast.Module([n for n in ast.parse(c).body if isinstance(n,(ast.Import,ast.ImportFrom))],[]),f,"exec"));[I(c) for c,o in b];sys.exit(not any(o for c,o in b) or any(subprocess.run([sys.executable,"-c",c],capture_output=True,text=True,cwd=tempfile.mkdtemp()).stdout!=o for c,o in b if o))'
+see: docs/index.md
+-->
 
-PowerGuess estimates or measures the power draw of a Linux device. It is a pure
-Python library with no I/O bridge. It computes watts and reports where each
-number came from. The Home Assistant / MQTT bridge and system telemetry live in
-the companion **[linux2mqtt](https://github.com/TigreGotico/linux2mqtt)**
-project, which builds on this library.
+PowerGuess measures or estimates the power draw of a Linux device, in watts. Each reading names its source, so you can tell a measurement from an estimate. It is a library only. The companion project [linux2mqtt](https://github.com/TigreGotico/linux2mqtt) publishes the readings to Home Assistant over MQTT.
 
 ## Install
 
 ```bash
-pip install powerguess              # core (psutil, pexpect)
-pip install powerguess[ina219]      # + INA219 I²C power-monitor support
+uv pip install --prerelease=allow powerguess              # core
+uv pip install --prerelease=allow "powerguess[ina219]"    # with INA219 power monitor support
 ```
 
-## What it does
+## Quickstart
 
-`PowerStatMonitor` picks the best available **whole-device** power source and
-labels every reading with its provenance. A guess is never mistaken for a
-measurement.
+This example reads the envelope of a Raspberry Pi 4 profile, then the envelope of a calibrated device.
 
-| Source | When | Accuracy |
-| --- | --- | --- |
-| INA219 (I²C) | a power-monitor HAT is wired | measured |
-| Pi PMIC (`vcgencmd`) | Raspberry Pi 5, whole-board, no hardware | measured |
-| Battery rails (`/sys`) | devices on battery | measured |
-| `powerstat` | x86 fallback | measured |
-| CPU-load estimate | everything else | estimated, with an error band |
+```python
+import os
+os.environ["POWERGUESS_MODEL"] = "Raspberry Pi 4 Model B"  # select the device profile
 
-The estimate sits inside a bounded envelope: an idle floor and a peak/PSU
-ceiling. A per-device calibration pins it to your hardware. See
-[docs/theory.md](docs/theory.md).
+from powerguess import Calibration, PowerStatMonitor
 
-## Use
+print(PowerStatMonitor(use_powerstat=False).bounds())
+cal = Calibration(idle_power=2.2, load_power=7.0)
+print(PowerStatMonitor(calibration=cal, use_powerstat=False).bounds())
+```
+
+```text
+(2.7, 6.4)
+(2.2, 7.0)
+```
+
+To take a reading, call `measure()`:
 
 ```python
 from powerguess import PowerStatMonitor
 
-monitor = PowerStatMonitor()
-reading = monitor.measure()
-tag = reading.source if reading.measured else f"estimate ±{reading.error_margin}W"
-print(f"{reading.power:.1f} W  [{tag}]")
-print("envelope:", monitor.bounds())   # (idle floor, peak ceiling)
+reading = PowerStatMonitor().measure()
+print(reading.as_dict())
 ```
 
-Calibrate it (manual, learned, or PSU-bounded):
+The result depends on the device and its load. Without a model override or a device tree, PowerGuess runs `sudo -n dmidecode` to find the model. When `powerstat` is installed, `measure()` runs `sudo powerstat`. Use `use_powerstat=False` to stop that.
 
-```python
-from powerguess import PowerStatMonitor, Calibration
+## Documentation
 
-cal = Calibration(idle_power=2.7, load_power=6.4)        # or Calibration.from_psu(...)
-monitor = PowerStatMonitor(calibration=cal)
-```
-
-## Docs
-
-- [Theory](docs/theory.md): the bounded-estimate model.
-- [Calibration](docs/calibration.md): pin the estimate to a device.
-- [Dataset & model](docs/dataset.md): collect `features → measured watts`
-  (`dataset.py`) and fit a predictor (`train.py`).
-
-## Related projects
-
-- **[linux2mqtt](https://github.com/TigreGotico/linux2mqtt)**: publishes the
-  telemetry this library computes to Home Assistant over MQTT.
+| Page | What you get there |
+| :--- | :--- |
+| [Index](docs/index.md) | The reading order |
+| [Bounded estimate](docs/theory.md) | How an estimate is computed |
+| [Power sources](docs/sources.md) | Which meter is used, and the monitor options |
+| [Calibration](docs/calibration.md) | How to fit the estimate to your device |
+| [Dataset and model](docs/dataset.md) | How to collect data and train a predictor |
 
 ## License
 
-Apache-2.0
+Apache-2.0. See [LICENSE](LICENSE).

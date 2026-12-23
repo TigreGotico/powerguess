@@ -1,78 +1,70 @@
-# How it works: the bounded estimate
+# The bounded estimate
+<!-- agent-hint
+covers: how PowerGuess computes an estimate and its error margin
+source: powerguess/guess.py:PowerStatMonitor.estimate, powerguess/guess.py:PowerStatMonitor.estimate_error
+generated: no
+verify: python3 -c 'import re,sys,ast,subprocess,tempfile;f="docs/theory.md";t=open(f).read();b=re.findall("```python\n(.*?)```(?:\n\n```text\n(.*?)```)?",t,re.S);I=lambda c:exec(compile(ast.Module([n for n in ast.parse(c).body if isinstance(n,(ast.Import,ast.ImportFrom))],[]),f,"exec"));[I(c) for c,o in b];sys.exit(not any(o for c,o in b) or any(subprocess.run([sys.executable,"-c",c],capture_output=True,text=True,cwd=tempfile.mkdtemp()).stdout!=o for c,o in b if o))'
+see: sources.md
+-->
 
-PowerGuess rests on one idea: a device's power draw lives inside a known
-envelope, and you can find that envelope cheaply. The estimate is an
-interpolation within the envelope, not a number pulled from nowhere.
+This page tells you how PowerGuess computes a value when no meter gives one.
 
-## The two bounds
+## The envelope
 
-- **Lower bound, idle power.** A powered-on device never draws less than it
-  does at idle. Idle power is a stable, measurable floor.
-- **Upper bound, the power supply.** The device cannot draw more, for any
-  sustained period, than its PSU can deliver. The PSU's rated wattage is a
-  hard ceiling. PSUs are usually over-provisioned, so the real peak is below
-  the rating. A measured peak, when you have one, gives a tighter ceiling.
-
-With two numbers, idle watts and the PSU rating, you already know the band the
-device operates in:
+A powered device draws at least its idle power. It cannot draw more than its power supply delivers over a sustained period. Thus the draw stays between two values:
 
 ```
-idle_W  ≤  draw(t)  ≤  psu_W
+idle_W  <=  draw(t)  <=  peak_W
 ```
 
-## From bounds to an energy envelope
+The same two values bound the energy over a time `T`, without load data: at least `idle_W x T`, and at most `peak_W x T`. A power supply rating is a safe but loose peak. A measured peak is tighter.
 
-Bounds on instantaneous power give bounds on energy over any interval, with no
-load information at all:
+## The curve
 
-```
-min energy over time T  =  idle_W × T
-max energy over time T  =  psu_W  × T
-```
+A device profile holds three points: `idle`, `avg` and `load`. PowerGuess maps the CPU load onto two straight segments:
 
-That alone answers useful questions, such as "this Pi costs at most X and at
-least Y per month," before any estimation happens.
+- From 0 to 60 percent load, the estimate goes from `idle` to `avg`.
+- From 60 to 100 percent load, the estimate goes from `avg` to `load`.
 
-## Where the estimate fits
+The error margin is the larger of 20 percent of `load - idle` and 15 percent of the estimate.
 
-Real draw moves between the floor and the ceiling with how hard the device is
-working. PowerGuess places the estimate inside the envelope from CPU load and,
-with a trained model, CPU frequency, core count, and other features:
+```python
+import os
+os.environ["POWERGUESS_MODEL"] = "Raspberry Pi 4 Model B"
 
-```
-idle_W ───────●────────────────── peak/psu_W
-              ▲
-        estimate at the current CPU load
+from powerguess import PowerStatMonitor
+
+monitor = PowerStatMonitor(use_powerstat=False)
+print(monitor.bounds())
+print(monitor.benchmarks["avg"]["power"])
+print(monitor.estimate_error(5.1))
 ```
 
-The estimate is an interpolation between the bounds, not a measurement. That
-is why every reading carries a `source` of `estimate` and an `error_margin`.
-The margin comes from the width of the envelope. A wide idle-to-peak gap means
-a less certain interpolation.
+```text
+(2.7, 6.4)
+5.1
+0.76
+```
 
-## Tightening the envelope
+When you give a predictor, its value replaces the curve (see [Dataset and model](dataset.md)). If the battery charges, the estimate adds the charge power.
 
-Each piece of information shrinks the band and sharpens the estimate.
+## Profiles
 
-| You provide | Lower bound | Upper bound | Estimate quality |
-| --- | --- | --- | --- |
-| nothing | generic profile | generic profile | rough |
-| PSU rating | generic idle | measured ceiling (PSU) | bounded |
-| + measured idle | measured floor | PSU | good floor |
-| + measured peak (load test) | measured floor | measured ceiling | tight |
-| + trained model | measured floor | measured ceiling | best interpolation |
+The package holds profiles in `powerguess/models/`. PowerGuess selects one from the model string:
 
-Measuring idle and peak is what the [calibration wizard](calibration.md) does
-with a smart plug. A measured source (INA219, RAPL, battery) skips estimation
-entirely. See [calibration.md](calibration.md) for provenance.
+| Model string or machine | Profile |
+| :--- | :--- |
+| contains `Raspberry Pi 4` | `pi4.json` |
+| contains `Raspberry Pi 3 Model B Plus` | `pi3bplus.json` |
+| contains `Raspberry Pi 3` | `pi3b.json` |
+| contains `Raspberry Pi 2` | `pi2b.json` |
+| contains `Raspberry Pi Zero` | `pi0.json` |
+| contains `U500-H` | `minipc_generic.json` |
+| `x86_64` with a battery | `laptop_generic.json` |
+| `aarch64`, or another Raspberry Pi | `sbc_generic.json` |
+| all others | `pc_generic.json` |
 
-## Why this matters
-
-PowerGuess does not claim "your device draws 5.1 W." It claims "your device
-draws between its idle floor and its supply ceiling, and right now CPU load
-suggests roughly 5.1 W, with a margin set by how wide that band is."
-Calibration narrows the band. A meter removes the guess. The number is always
-anchored to physical bounds you can verify.
+The model string comes from `POWERGUESS_MODEL`, then the device tree, then `sudo -n dmidecode`.
 
 ---
-[Home](../README.md) · [Calibration →](calibration.md)
+[Home](index.md) · [Next →](sources.md)

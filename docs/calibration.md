@@ -1,78 +1,68 @@
 # Calibration
+<!-- agent-hint
+covers: how to fit the estimate to one device
+source: powerguess/calibration.py
+generated: no
+verify: python3 -c 'import re,sys,ast,subprocess,tempfile;f="docs/calibration.md";t=open(f).read();b=re.findall("```python\n(.*?)```(?:\n\n```text\n(.*?)```)?",t,re.S);I=lambda c:exec(compile(ast.Module([n for n in ast.parse(c).body if isinstance(n,(ast.Import,ast.ImportFrom))],[]),f,"exec"));[I(c) for c,o in b];sys.exit(not any(o for c,o in b) or any(subprocess.run([sys.executable,"-c",c],capture_output=True,text=True,cwd=tempfile.mkdtemp()).stdout!=o for c,o in b if o))'
+see: dataset.md
+-->
 
-The bundled per-model profiles are coarse. A NUC and a gaming PC both fall
-under `pc_generic`, yet they draw very different power. A `Calibration` pins
-the estimate to your device with two numbers: idle (the floor) and peak (the
-ceiling) watts. Anything you provide beats the generic curve. See
-[theory](theory.md) for why those two bounds are all the estimate needs.
+The bundled profiles are coarse: a small PC and a gaming PC get the same `pc_generic` profile. A `Calibration` replaces the profile with the idle and peak watts of your device.
 
-## Provenance
-
-Every `Reading` carries its `source` and, for estimates, an `error_margin`.
-
-| source | meaning | error_margin |
-| --- | --- | --- |
-| `ina219` / `pmic` / `battery` / `powerstat` | measured | 0 |
-| `estimate` | modelled from CPU load | ± watts (from the envelope width) |
-
-Prefer a measured source whenever one is available.
-
-## Manual
+## Example
 
 ```python
-from powerguess import PowerStatMonitor, Calibration
+from powerguess import Calibration
 
 cal = Calibration(idle_power=2.7, load_power=6.4, voltage=5.0)
-monitor = PowerStatMonitor(calibration=cal)
+cal.save("calibration.json")
+print(round(Calibration.load("calibration.json").benchmarks()["avg"]["power"], 2))
+print(Calibration.from_psu(idle_power=2.7, psu_watts=15))
 ```
 
-Persist or load it as JSON with `cal.save(path)` / `Calibration.load(path)`,
-or build it from environment variables with `Calibration.from_env()`
-(`CALIBRATION_IDLE_W` / `CALIBRATION_LOAD_W` / `CALIBRATION_VOLTAGE`).
+```text
+4.55
+Calibration(idle_power=2.7, load_power=15, voltage=5.0, idle_current=None, load_current=None, source='psu-bound')
+```
 
-### Idle + PSU rating (no load test)
+## Steps
 
-If you know idle draw and the PSU rating but cannot run a load test, that is
-still a valid, if loose, envelope: idle floor, PSU ceiling.
+1. Measure the idle power with a meter.
+2. Measure the peak power under load. Without a load test, use `from_psu` with the power supply rating. The margin of the estimate is then wide.
+3. Pass the result to `PowerStatMonitor(calibration=cal)`.
+
+The guided calibration tool `linux2mqtt-calibrate` is part of [linux2mqtt](https://github.com/TigreGotico/linux2mqtt).
+
+## Environment variables
+
+`Calibration.from_env()` reads these variables. The library does not call it by itself. It returns `None` without the idle value and a peak or PSU value.
+
+| Variable | Meaning |
+| :--- | :--- |
+| `CALIBRATION_IDLE_W` | Idle watts |
+| `CALIBRATION_LOAD_W` | Peak watts |
+| `CALIBRATION_PSU_W` | Power supply rating, used when there is no peak value |
+| `CALIBRATION_VOLTAGE` | Volts, default `5.0` |
+
+## Learn from measured readings
+
+`AutoCalibrator` keeps the last 500 measured values. After 10 values, it takes the 5th percentile as idle and the 95th percentile as peak. It ignores estimates. With `path=`, it saves the result each 20 readings.
 
 ```python
-cal = Calibration.from_psu(idle_power=2.7, psu_watts=15)
+from powerguess import AutoCalibrator, Reading
+
+auto = AutoCalibrator()
+for watts in [3, 3, 4, 4, 5, 5, 6, 6, 7, 7]:
+    auto.update(Reading(watts, 5.0, watts / 5.0, "ina219"))
+cal = auto.calibration()
+print(cal.idle_power, cal.load_power, cal.source)
 ```
 
-The estimate stays conservative and its error band wide until a real peak is
-measured.
-
-## Auto-calibration
-
-`AutoCalibrator` watches the lowest and highest measured power it is fed, using
-percentiles to resist outliers, and yields an `auto` calibration. A device
-that has a meter for part of its life teaches itself an accurate curve.
-
-```python
-from powerguess import AutoCalibrator
-auto = AutoCalibrator(path="calibration.json")     # persists when it learns
-monitor = PowerStatMonitor(auto_calibrator=auto)   # refines as measured readings arrive
+```text
+3 7 auto
 ```
 
-A manual calibration always wins over the learned one.
-
-## Measured sources
-
-A real meter removes the guess entirely.
-
-- **INA219** (`pip install powerguess[ina219]`): an I²C power monitor, ideal
-  for a headless Pi or SBC.
-- **Pi PMIC** (`powerguess.pmic`): Raspberry Pi 5 whole-board power, no
-  hardware needed.
-- **battery**: laptop discharge rails.
-
-## Trained model
-
-Beyond the two-point curve, a `LinearPredictor` (see [dataset.md](dataset.md))
-predicts power from CPU load, frequency, temperature, and core count.
-
-Guided calibration with a smart plug or laptop battery is provided by the
-**linux2mqtt** bridge (`linux2mqtt calibrate`), which builds on this library.
+Pass it as `PowerStatMonitor(auto_calibrator=auto)` and call `start()`. A `calibration=` value has priority over the learned one.
 
 ---
-[← Theory](theory.md) · [Home](../README.md) · [Dataset & model →](dataset.md)
+[← Power sources](sources.md) · [Home](index.md) · [Next →](dataset.md)
