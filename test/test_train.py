@@ -1,6 +1,11 @@
 import json
+import sys
+from pathlib import Path
 
 from powerguess.model import LinearPredictor
+
+# append, not insert: the tests must import the installed powerguess
+sys.path.append(str(Path(__file__).resolve().parent.parent))
 from train import _rmse, fit, load_rows
 
 
