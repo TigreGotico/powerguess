@@ -46,5 +46,6 @@ exclude = ["test*"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]
+pythonpath = ["."]
 addopts = "-q"
 
